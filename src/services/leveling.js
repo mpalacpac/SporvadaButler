@@ -207,8 +207,8 @@ export async function getUserLevelData(client, guildId, userId) {
       );
     }
 
-    // [REVISED] Composite key ensures per-server data segregation
-    const key = `${guildId}:leveling:users:${userId}`;
+    // Matches keys.js and database.js format
+    const key = `guild:${guildId}:leveling:users:${userId}`;
     const data = await client.db.get(key);
     
     if (!data) {
@@ -269,8 +269,8 @@ export async function saveUserLevelData(client, guildId, userId, data) {
       rank: Number(data.rank) || 0
     };
 
-    // [REVISED] Saves user statistics tied securely to this specific guild context
-    const key = `${guildId}:leveling:users:${userId}`;
+    // Matches keys.js and database.js format
+    const key = `guild:${guildId}:leveling:users:${userId}`;
     await client.db.set(key, sanitizedData);
   } catch (error) {
     logger.error(`Error saving user level data for ${userId}:`, error);
@@ -475,7 +475,7 @@ export async function deleteUserLevelData(client, guildId, userId) {
 
     // [NOTE] This function is preserved solely for manual data resets (e.g., admin wipe commands). 
     // Ensure this is NOT called inside src/events/guildMemberRemove.js so that user XP is retained when leaving.
-    const key = `${guildId}:leveling:users:${userId}`;
+    const key = `guild:${guildId}:leveling:users:${userId}`;
     await client.db.delete(key);
     
     logger.debug(`Deleted level data for user ${userId} in guild ${guildId}`);

@@ -1,7 +1,9 @@
 import { pgDb } from '../postgresDatabase.js';
-import { MemoryStorage } from '../memoryStorage.js';
 import { logger } from '../logger.js';
 import { validateGuildConfigOrThrow } from '../schemas.js';
+
+const MAX_PG_RETRIES = 5;
+const PG_RETRY_DELAY_MS = 3000;
 
 class DatabaseWrapper {
     constructor() {
@@ -18,49 +20,54 @@ class DatabaseWrapper {
             return;
         }
 
-        try {
-            logger.info('Attempting to connect to PostgreSQL...');
-            const pgConnected = await pgDb.connect();
-            if (pgConnected) {
-                this.db = pgDb;
-                this.connectionType = 'postgresql';
-                this.degradedReason = null;
-                logger.info('✅ PostgreSQL Database initialized - using persistent database');
-                this.initialized = true;
-                return;
+        let lastError = null;
+
+        for (let attempt = 1; attempt <= MAX_PG_RETRIES; attempt++) {
+            try {
+                logger.info(`Attempting to connect to PostgreSQL (attempt ${attempt}/${MAX_PG_RETRIES})...`);
+                const pgConnected = await pgDb.connect();
+                if (pgConnected) {
+                    this.db = pgDb;
+                    this.useFallback = false;
+                    this.connectionType = 'postgresql';
+                    this.degradedReason = null;
+                    logger.info('✅ PostgreSQL Database initialized - using persistent database');
+                    this.initialized = true;
+                    return;
+                }
+
+                const pgFailure = pgDb.getLastFailure?.();
+                if (pgFailure?.reason === 'SCHEMA_VERSION_MISMATCH') {
+                    const schemaError = new Error(
+                        `Schema version mismatch detected (${pgFailure.message}). Run migrations before startup.`,
+                    );
+                    schemaError.code = 'SCHEMA_VERSION_MISMATCH';
+                    throw schemaError;
+                }
+            } catch (error) {
+                lastError = error;
+                logger.warn(`PostgreSQL connection attempt ${attempt} failed:`, error.message);
+
+                if (error.code === 'SCHEMA_VERSION_MISMATCH') {
+                    throw error;
+                }
             }
 
-            const pgFailure = pgDb.getLastFailure?.();
-            if (pgFailure?.reason === 'SCHEMA_VERSION_MISMATCH') {
-                const schemaError = new Error(
-                    `Schema version mismatch detected (${pgFailure.message}). Run migrations before startup.`,
-                );
-                schemaError.code = 'SCHEMA_VERSION_MISMATCH';
-                throw schemaError;
-            }
-        } catch (error) {
-            logger.warn('PostgreSQL connection failed:', error.message);
-
-            if (error.code === 'SCHEMA_VERSION_MISMATCH') {
-                throw error;
+            if (attempt < MAX_PG_RETRIES) {
+                logger.info(`Retrying PostgreSQL connection in ${PG_RETRY_DELAY_MS / 1000}s...`);
+                await new Promise((resolve) => setTimeout(resolve, PG_RETRY_DELAY_MS));
             }
         }
 
-        this.db = new MemoryStorage();
-        this.useFallback = true;
-        this.connectionType = 'memory';
         this.degradedReason = 'POSTGRES_UNAVAILABLE';
-        logger.warn('⚠️ DATABASE DEGRADED MODE ENABLED - Using in-memory storage (data will be lost on restart)');
-        logger.warn('⚠️ Please check PostgreSQL connection and restart the bot when fixed');
-        this.initialized = true;
-        this.degradedModeWarningShown = true;
+        const fatalError = new Error(
+            `Could not connect to PostgreSQL after ${MAX_PG_RETRIES} attempts. Refusing to fall back to in-memory storage to protect persistent data.${lastError ? ` Last error: ${lastError.message}` : ''}`,
+        );
+        fatalError.code = 'POSTGRES_UNAVAILABLE';
+        throw fatalError;
     }
 
     async set(key, value, ttl = null) {
-        if (this.useFallback) {
-            logger.debug(`[DEGRADED] Writing to memory: ${key}`);
-        }
-
         if (typeof key === 'string' && /^guild:[^:]+:config$/.test(key)) {
             const guildId = key.split(':')[1];
             validateGuildConfigOrThrow(value, {
@@ -77,9 +84,6 @@ class DatabaseWrapper {
     }
 
     async delete(key) {
-        if (this.useFallback) {
-            logger.debug(`[DEGRADED] Deleting from memory: ${key}`);
-        }
         return this.db.delete(key);
     }
 
@@ -96,9 +100,6 @@ class DatabaseWrapper {
     }
 
     async increment(key, amount = 1) {
-        if (this.useFallback) {
-            logger.debug(`[DEGRADED] Incrementing in memory: ${key}`);
-        }
         if (this.db.increment) {
             return this.db.increment(key, amount);
         }
@@ -109,9 +110,6 @@ class DatabaseWrapper {
     }
 
     async decrement(key, amount = 1) {
-        if (this.useFallback) {
-            logger.debug(`[DEGRADED] Decrementing in memory: ${key}`);
-        }
         if (this.db.decrement) {
             return this.db.decrement(key, amount);
         }
@@ -148,18 +146,13 @@ export const db = new DatabaseWrapper();
 
 export async function initializeDatabase() {
     try {
-        logger.info('Initializing Database (PostgreSQL > Memory fallback)...');
+        logger.info('Initializing Database (PostgreSQL required)...');
         await db.initialize();
         logger.info('✅ Database initialized');
         return { db };
     } catch (error) {
         logger.error('❌ Database Initialization Error:', error);
-
-        if (error.code === 'SCHEMA_VERSION_MISMATCH') {
-            throw error;
-        }
-
-        return { db };
+        throw error;
     }
 }
 
