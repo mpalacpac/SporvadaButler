@@ -145,4 +145,3 @@ export default {
         }
     }
 };
-```[cite: 2]
