@@ -936,7 +936,7 @@ class PostgreSQLDatabase {
                     );
                     return true;
                 
-                case 'user_level':
+                case 'user_level': {
                     await this.pool.query(
                         `INSERT INTO ${pgConfig.tables.guilds} (id, created_at) 
                          VALUES ($1, CURRENT_TIMESTAMP) 
@@ -950,15 +950,43 @@ class PostgreSQLDatabase {
                          ON CONFLICT (id) DO NOTHING`,
                         [parsedKey.userId]
                     );
+
+                    let safeLastMessage = new Date();
+                    if (value?.lastMessage instanceof Date && !Number.isNaN(value.lastMessage.getTime())) {
+                        safeLastMessage = value.lastMessage;
+                    } else if (typeof value?.lastMessage === 'number' && Number.isFinite(value.lastMessage)) {
+                        // Guard against absurdly large values that overflow PostgreSQL TIMESTAMP (max ~year 294276)
+                        const parsedDate = new Date(value.lastMessage);
+                        if (!Number.isNaN(parsedDate.getTime()) && parsedDate.getUTCFullYear() >= 1970 && parsedDate.getUTCFullYear() <= 9999) {
+                            safeLastMessage = parsedDate;
+                        }
+                    } else if (typeof value?.lastMessage === 'string' && value.lastMessage.trim() !== '') {
+                        const numericValue = Number(value.lastMessage);
+                        const parsedDate = Number.isFinite(numericValue) && /^\d+$/.test(value.lastMessage.trim())
+                            ? new Date(numericValue)
+                            : new Date(value.lastMessage);
+                        if (!Number.isNaN(parsedDate.getTime()) && parsedDate.getUTCFullYear() >= 1970 && parsedDate.getUTCFullYear() <= 9999) {
+                            safeLastMessage = parsedDate;
+                        }
+                    }
                     
                     await this.pool.query(
                         `INSERT INTO ${pgConfig.tables.user_levels} (guild_id, user_id, xp, level, total_xp, last_message, rank, updated_at) 
                          VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP) 
                          ON CONFLICT (guild_id, user_id) DO UPDATE SET 
                          xp = $3, level = $4, total_xp = $5, last_message = $6, rank = $7, updated_at = CURRENT_TIMESTAMP`,
-                        [parsedKey.guildId, parsedKey.userId, value.xp || 0, value.level || 0, value.totalXp || 0, value.lastMessage || new Date(), value.rank || 0]
+                        [
+                            parsedKey.guildId,
+                            parsedKey.userId,
+                            Number(value?.xp) || 0,
+                            Number(value?.level) || 0,
+                            Number(value?.totalXp) || 0,
+                            safeLastMessage,
+                            Number(value?.rank) || 0
+                        ]
                     );
                     return true;
+                }
                 
                 case 'economy':
                     await this.pool.query(
