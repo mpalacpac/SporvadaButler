@@ -791,7 +791,7 @@ class PostgreSQLDatabase {
                 
                 case 'user_level':
                     const userLevelResult = await this.pool.query(
-                        `SELECT xp, level, total_xp, last_message, rank FROM ${pgConfig.tables.user_levels} WHERE guild_id = $1 AND user_id = $2`,
+                        `SELECT xp, level, total_xp AS "totalXp", last_message AS "lastMessage", rank FROM ${pgConfig.tables.user_levels} WHERE guild_id = $1 AND user_id = $2`,
                         [parsedKey.guildId, parsedKey.userId]
                     );
                     return userLevelResult.rows.length > 0 ? userLevelResult.rows[0] : defaultValue;
