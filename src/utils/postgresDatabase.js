@@ -71,6 +71,19 @@ class PostgreSQLDatabase {
                     } catch (error) {
                         logger.warn('Could not add counters column to guilds table:', error.message);
                     }
+
+                    try {
+                        await this.pool.query(`
+                            ALTER TABLE ${pgConfig.tables.user_levels}
+                            ADD COLUMN IF NOT EXISTS messages INTEGER DEFAULT 0
+                        `);
+                        await this.pool.query(`
+                            ALTER TABLE ${pgConfig.tables.user_levels}
+                            ADD COLUMN IF NOT EXISTS voice_minutes INTEGER DEFAULT 0
+                        `);
+                    } catch (error) {
+                        logger.warn('Could not ensure messages/voice_minutes columns on user_levels table:', error.message);
+                    }
                 }
 
                 if (pgConfig.migration.enabled) {
@@ -315,6 +328,8 @@ class PostgreSQLDatabase {
                 total_xp BIGINT DEFAULT 0,
                 last_message TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 rank INTEGER DEFAULT 0,
+                messages INTEGER DEFAULT 0,
+                voice_minutes INTEGER DEFAULT 0,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (guild_id, user_id),
@@ -791,7 +806,7 @@ class PostgreSQLDatabase {
                 
                 case 'user_level':
                     const userLevelResult = await this.pool.query(
-                        `SELECT xp, level, total_xp AS "totalXp", last_message AS "lastMessage", rank FROM ${pgConfig.tables.user_levels} WHERE guild_id = $1 AND user_id = $2`,
+                        `SELECT xp, level, total_xp AS "totalXp", last_message AS "lastMessage", rank, messages, voice_minutes AS "voiceMinutes" FROM ${pgConfig.tables.user_levels} WHERE guild_id = $1 AND user_id = $2`,
                         [parsedKey.guildId, parsedKey.userId]
                     );
                     return userLevelResult.rows.length > 0 ? userLevelResult.rows[0] : defaultValue;
@@ -971,10 +986,10 @@ class PostgreSQLDatabase {
                     }
                     
                     await this.pool.query(
-                        `INSERT INTO ${pgConfig.tables.user_levels} (guild_id, user_id, xp, level, total_xp, last_message, rank, updated_at) 
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP) 
+                        `INSERT INTO ${pgConfig.tables.user_levels} (guild_id, user_id, xp, level, total_xp, last_message, rank, messages, voice_minutes, updated_at) 
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP) 
                          ON CONFLICT (guild_id, user_id) DO UPDATE SET 
-                         xp = $3, level = $4, total_xp = $5, last_message = $6, rank = $7, updated_at = CURRENT_TIMESTAMP`,
+                         xp = $3, level = $4, total_xp = $5, last_message = $6, rank = $7, messages = $8, voice_minutes = $9, updated_at = CURRENT_TIMESTAMP`,
                         [
                             parsedKey.guildId,
                             parsedKey.userId,
@@ -982,7 +997,9 @@ class PostgreSQLDatabase {
                             Number(value?.level) || 0,
                             Number(value?.totalXp) || 0,
                             safeLastMessage,
-                            Number(value?.rank) || 0
+                            Number(value?.rank) || 0,
+                            Number(value?.messages ?? value?.message_count) || 0,
+                            Number(value?.voiceMinutes ?? value?.voice_minutes) || 0
                         ]
                     );
                     return true;
