@@ -164,8 +164,8 @@ export async function getLevelingConfig(client, guildId) {
   try {
     const guildConfig = await getGuildConfig(client, guildId);
     return guildConfig.leveling || {
-      enabled: true,
-      voiceXpEnabled: true,
+      enabled: false,
+      voiceXpEnabled: false,
       voiceXpRate: { passive: 10, active: 15 },
       xpPerMessage: { min: 15, max: 25 },
       xpCooldown: 20,
@@ -181,8 +181,8 @@ export async function getLevelingConfig(client, guildId) {
   } catch (error) {
     logger.error(`Error getting leveling config for guild ${guildId}:`, error);
     return {
-      enabled: true,
-      voiceXpEnabled: true,
+      enabled: false,
+      voiceXpEnabled: false,
       voiceXpRate: { passive: 10, active: 15 },
       xpPerMessage: { min: 15, max: 25 },
       xpCooldown: 20,
